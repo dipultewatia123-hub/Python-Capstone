@@ -1,0 +1,332 @@
+import csv
+import os
+from datetime import datetime
+from collections import Counter
+
+import pandas as pd
+import matplotlib.pyplot as plt
+
+DATA_FILE = "tasks.csv"
+CHART_DIR = "charts"
+FIELDS = [
+    "task_id", "task_name", "description", "category", "priority",
+    "due_date", "status", "created_date", "completion_date"
+]
+STATUSES = ["Pending", "In Progress", "Completed"]
+PRIORITIES = ["High", "Medium", "Low"]
+
+
+def today():
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def load_tasks():
+    if not os.path.exists(DATA_FILE):
+        with open(DATA_FILE, "w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=FIELDS)
+            writer.writeheader()
+        return []
+
+    tasks = []
+    try:
+        with open(DATA_FILE, "r", newline="", encoding="utf-8") as file:
+            reader = csv.DictReader(file)
+            if not reader.fieldnames or not set(FIELDS).issubset(reader.fieldnames):
+                raise ValueError("CSV file has missing or incorrect columns.")
+            for row in reader:
+                if not row.get("task_id") or not row.get("task_name"):
+                    print("Warning: Skipping an incomplete record.")
+                    continue
+                if row.get("priority") not in PRIORITIES or row.get("status") not in STATUSES:
+                    print(f"Warning: Skipping invalid record with ID {row.get('task_id')}.")
+                    continue
+                try:
+                    datetime.strptime(row["due_date"], "%Y-%m-%d")
+                except (ValueError, TypeError):
+                    print(f"Warning: Skipping record with invalid date, ID {row.get('task_id')}.")
+                    continue
+                tasks.append({field: row.get(field, "") for field in FIELDS})
+    except (OSError, csv.Error, ValueError) as error:
+        print(f"Could not read task file: {error}")
+        print("Starting with an empty task list. Check the CSV file before continuing.")
+    return tasks
+
+
+def save_tasks(tasks):
+    try:
+        with open(DATA_FILE, "w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=FIELDS)
+            writer.writeheader()
+            writer.writerows(tasks)
+    except OSError as error:
+        print(f"Unable to save tasks: {error}")
+
+
+def next_id(tasks):
+    return max([int(task["task_id"]) for task in tasks] or [0]) + 1
+
+
+def read_date(prompt):
+    while True:
+        value = input(prompt).strip()
+        try:
+            datetime.strptime(value, "%Y-%m-%d")
+            return value
+        except ValueError:
+            print("Invalid date. Use YYYY-MM-DD, for example 2026-12-20.")
+
+
+def read_choice(prompt, choices):
+    while True:
+        value = input(prompt).strip().title()
+        if value in choices:
+            return value
+        print("Invalid choice. Select: " + ", ".join(choices))
+
+
+def add_task(tasks):
+    print("\n--- ADD NEW TASK ---")
+    name = input("Task name: ").strip()
+    if not name:
+        print("Task name cannot be empty.")
+        return
+    description = input("Description: ").strip()
+    category = input("Category (Academic/Personal/Project or your own): ").strip().title()
+    if not category:
+        category = "General"
+    priority = read_choice("Priority (High/Medium/Low): ", PRIORITIES)
+    due_date = read_date("Due date (YYYY-MM-DD): ")
+    status = read_choice("Status (Pending/In Progress/Completed): ", STATUSES)
+    completion_date = today() if status == "Completed" else ""
+    task = {
+        "task_id": str(next_id(tasks)),
+        "task_name": name,
+        "description": description,
+        "category": category,
+        "priority": priority,
+        "due_date": due_date,
+        "status": status,
+        "created_date": today(),
+        "completion_date": completion_date
+    }
+    tasks.append(task)
+    save_tasks(tasks)
+    print(f"Task added successfully. Task ID: {task['task_id']}")
+
+
+def display_tasks(tasks):
+    print("\n--- ALL TASKS ---")
+    if not tasks:
+        print("No tasks found.")
+        return
+    for task in tasks:
+        print(
+            f"ID: {task['task_id']} | {task['task_name']} | "
+            f"Category: {task['category']} | Priority: {task['priority']} | "
+            f"Due: {task['due_date']} | Status: {task['status']}"
+        )
+
+
+def find_task(tasks, task_id):
+    return next((task for task in tasks if task["task_id"] == str(task_id)), None)
+
+
+def update_task(tasks):
+    print("\n--- UPDATE TASK ---")
+    task_id = input("Enter task ID: ").strip()
+    task = find_task(tasks, task_id)
+    if not task:
+        print("Task ID not found.")
+        return
+    print("Press Enter to keep the current value.")
+    name = input(f"Task name [{task['task_name']}]: ").strip()
+    description = input(f"Description [{task['description']}]: ").strip()
+    category = input(f"Category [{task['category']}]: ").strip()
+    if name:
+        task["task_name"] = name
+    if description:
+        task["description"] = description
+    if category:
+        task["category"] = category.title()
+
+    priority = input(f"Priority [{task['priority']}] (High/Medium/Low): ").strip()
+    if priority:
+        value = priority.title()
+        if value not in PRIORITIES:
+            print("Invalid priority. Update cancelled.")
+            return
+        task["priority"] = value
+
+    due = input(f"Due date [{task['due_date']}] (YYYY-MM-DD): ").strip()
+    if due:
+        try:
+            datetime.strptime(due, "%Y-%m-%d")
+            task["due_date"] = due
+        except ValueError:
+            print("Invalid date. Update cancelled.")
+            return
+
+    status = input(f"Status [{task['status']}] (Pending/In Progress/Completed): ").strip()
+    if status:
+        value = status.title()
+        if value not in STATUSES:
+            print("Invalid status. Update cancelled.")
+            return
+        task["status"] = value
+        task["completion_date"] = today() if value == "Completed" else ""
+    save_tasks(tasks)
+    print("Task updated successfully.")
+
+
+def delete_task(tasks):
+    print("\n--- DELETE TASK ---")
+    task_id = input("Enter task ID: ").strip()
+    task = find_task(tasks, task_id)
+    if not task:
+        print("Task ID not found.")
+        return
+    confirm = input(f"Delete '{task['task_name']}'? (y/n): ").strip().lower()
+    if confirm == "y":
+        tasks.remove(task)
+        save_tasks(tasks)
+        print("Task deleted successfully.")
+    else:
+        print("Delete cancelled.")
+
+
+def search_task(tasks):
+    print("\n--- SEARCH TASK ---")
+    query = input("Enter task name or keyword: ").strip().lower()
+    matches = [
+        task for task in tasks
+        if query in task["task_name"].lower()
+        or query in task["description"].lower()
+        or query in task["category"].lower()
+    ]
+    display_tasks(matches)
+
+
+def productivity_report(tasks):
+    print("\n========== PRODUCTIVITY REPORT ==========")
+    if not tasks:
+        print("No task data available. Add tasks to generate a report.")
+        return
+    df = pd.DataFrame(tasks)
+    total = len(df)
+    completed = int((df["status"] == "Completed").sum())
+    pending = int((df["status"] == "Pending").sum())
+    in_progress = int((df["status"] == "In Progress").sum())
+    rate = completed / total * 100 if total else 0
+
+    print(f"Total Tasks          : {total}")
+    print(f"Completed Tasks      : {completed}")
+    print(f"Pending Tasks        : {pending}")
+    print(f"In-Progress Tasks    : {in_progress}")
+    print(f"Completion Rate      : {rate:.2f}%")
+    print("\nCategory-wise Tasks:")
+    for category, count in df["category"].value_counts().sort_index().items():
+        print(f"{category:<20}: {count}")
+    print("\nPriority Distribution:")
+    for priority in PRIORITIES:
+        print(f"{priority:<20}: {(df['priority'] == priority).sum()}")
+    print("=========================================")
+
+
+def generate_charts(tasks):
+    if not tasks:
+        print("No task data available. Add tasks before generating charts.")
+        return
+    os.makedirs(CHART_DIR, exist_ok=True)
+    df = pd.DataFrame(tasks)
+
+    status_counts = df["status"].value_counts().reindex(STATUSES, fill_value=0)
+    plt.figure(figsize=(7, 5))
+    plt.pie(status_counts, labels=status_counts.index, autopct="%1.1f%%", startangle=90)
+    plt.title("Task Status Distribution")
+    plt.tight_layout()
+    plt.savefig(os.path.join(CHART_DIR, "task_status_pie.png"), dpi=150)
+    plt.close()
+
+    category_counts = df["category"].value_counts().sort_index()
+    plt.figure(figsize=(8, 5))
+    category_counts.plot(kind="bar")
+    plt.title("Category-wise Tasks")
+    plt.xlabel("Category")
+    plt.ylabel("Number of Tasks")
+    plt.xticks(rotation=30, ha="right")
+    plt.tight_layout()
+    plt.savefig(os.path.join(CHART_DIR, "category_tasks_bar.png"), dpi=150)
+    plt.close()
+
+    priority_counts = df["priority"].value_counts().reindex(PRIORITIES, fill_value=0)
+    plt.figure(figsize=(7, 5))
+    priority_counts.plot(kind="bar")
+    plt.title("Priority-wise Tasks")
+    plt.xlabel("Priority")
+    plt.ylabel("Number of Tasks")
+    plt.tight_layout()
+    plt.savefig(os.path.join(CHART_DIR, "priority_tasks_bar.png"), dpi=150)
+    plt.close()
+
+    completed_df = df[df["status"] == "Completed"].copy()
+    if not completed_df.empty and completed_df["completion_date"].fillna("").ne("").any():
+        completed_df["completion_date"] = pd.to_datetime(
+            completed_df["completion_date"], errors="coerce"
+        )
+        trend = completed_df.dropna(subset=["completion_date"]).groupby(
+            "completion_date"
+        ).size().sort_index().cumsum()
+        if not trend.empty:
+            plt.figure(figsize=(8, 5))
+            trend.plot(kind="line", marker="o")
+            plt.title("Cumulative Task Completion Over Time")
+            plt.xlabel("Completion Date")
+            plt.ylabel("Completed Tasks (Cumulative)")
+            plt.grid(True)
+            plt.tight_layout()
+            plt.savefig(os.path.join(CHART_DIR, "completion_trend_line.png"), dpi=150)
+            plt.close()
+
+    print(f"Charts generated in the '{CHART_DIR}' folder.")
+
+
+def main():
+    tasks = load_tasks()
+    while True:
+        print("\n" + "=" * 48)
+        print("       PRODUCTIVITY MANAGEMENT SYSTEM")
+        print("=" * 48)
+        print("1. Add New Task")
+        print("2. View All Tasks")
+        print("3. Update Task")
+        print("4. Delete Task")
+        print("5. Search Task")
+        print("6. View Productivity Report")
+        print("7. Generate Charts")
+        print("8. Exit")
+        choice = input("Enter your choice: ").strip()
+
+        if choice == "1":
+            add_task(tasks)
+        elif choice == "2":
+            display_tasks(tasks)
+        elif choice == "3":
+            update_task(tasks)
+        elif choice == "4":
+            delete_task(tasks)
+        elif choice == "5":
+            search_task(tasks)
+        elif choice == "6":
+            productivity_report(tasks)
+        elif choice == "7":
+            generate_charts(tasks)
+        elif choice == "8":
+            save_tasks(tasks)
+            print("Thank you for using Productivity Management System.")
+            break
+        else:
+            print("Invalid menu choice. Enter a number from 1 to 8.")
+
+
+if __name__ == "__main__":
+    main()
